@@ -277,6 +277,12 @@ the resulting virtual path (or a failure notice). Historical uploads are not
 automatically injected on later turns; the agent discovers them with
 `list_uploaded_files`.
 
+Slack and Discord initialize attachment HTTP clients in a worker thread so TLS
+certificate loading does not block the shared Gateway event loop. Requests and
+stream cleanup remain asynchronous. Cancellation during initialization drains
+the worker and closes the client without starting a download; authentication,
+certificate verification, proxy settings and download limits are unchanged.
+
 Feishu/Lark inbound resource streams are read with a 20,000,000-byte cap before
 they are persisted or synced into a non-local sandbox. Oversized resources and
 per-file path failures are surfaced as a failure placeholder in the message text

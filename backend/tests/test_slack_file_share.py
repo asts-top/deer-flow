@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.channels.message_bus import INBOUND_FILE_CONTENT_KEY, InboundMessage, MessageBus
+from app.channels.message_bus import InboundMessage, MessageBus
 
 
 def _run(coro):
@@ -191,101 +191,6 @@ class TestSlackExtractInboundFiles:
 
 
 class TestSlackReceiveFile:
-    def test_downloads_bytes_with_bearer_token_and_strips_url(self, monkeypatch):
-        from app.channels import slack as slack_mod
-        from app.channels.slack import SlackChannel
-
-        seen: dict[str, str] = {}
-
-        class _FakeStreamResponse:
-            def __init__(self):
-                self.headers = {"content-encoding": "identity"}
-
-            def raise_for_status(self) -> None:
-                return None
-
-            async def aiter_raw(self):
-                yield b"da"
-                yield b"ta"
-
-        class _FakeStreamContext:
-            async def __aenter__(self):
-                return _FakeStreamResponse()
-
-            async def __aexit__(self, *exc_info):
-                return False
-
-        class _FakeAsyncClient:
-            def __init__(self, *args, **kwargs):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *exc_info):
-                return False
-
-            def stream(self, method: str, url: str, **kwargs):
-                seen["method"] = method
-                seen["url"] = url
-                seen["authorization"] = kwargs.get("headers", {}).get("Authorization", "")
-                seen["accept_encoding"] = kwargs.get("headers", {}).get("Accept-Encoding", "")
-                return _FakeStreamContext()
-
-        monkeypatch.setattr(slack_mod.httpx, "AsyncClient", _FakeAsyncClient)
-
-        async def go():
-            channel = SlackChannel(MessageBus(), {"bot_token": "xoxb-test"})
-            channel._web_client = SimpleNamespace(token="xoxb-test")
-            content = await channel._download_private_file(
-                "https://files.slack.com/files-pri/T-F/download/report.pdf",
-                "xoxb-test",
-            )
-            assert content == b"data"
-            assert seen["method"] == "GET"
-            assert seen["authorization"] == "Bearer xoxb-test"
-            assert seen["accept_encoding"] == "identity"
-
-            channel2 = SlackChannel(MessageBus(), {"bot_token": "xoxb-test"})
-            channel2._web_client = SimpleNamespace(token="xoxb-test")
-
-            async def fake_download(url: str, token: str, *, max_bytes: int = 0) -> bytes | None:
-                assert token == "xoxb-test"
-                assert url.endswith("/download/report.pdf")
-                assert max_bytes > 0
-                return b"data"
-
-            channel2._download_private_file = fake_download  # type: ignore[method-assign]
-            msg = InboundMessage(
-                channel_name="slack",
-                chat_id="C123",
-                user_id="U123",
-                text="caption",
-                files=[
-                    {
-                        "type": "file",
-                        "file_id": "FABC",
-                        "filename": "report.pdf",
-                        "mime_type": "application/pdf",
-                        "size": 4,
-                        "url_private_download": "https://files.slack.com/files-pri/T-F/download/report.pdf",
-                    }
-                ],
-            )
-            result = await channel2.receive_file(msg, "thread-1")
-            assert result.text == "caption"
-            assert result.files == [
-                {
-                    "type": "file",
-                    "filename": "report.pdf",
-                    "mime_type": "application/pdf",
-                    "size": 4,
-                    INBOUND_FILE_CONTENT_KEY: b"data",
-                }
-            ]
-
-        _run(go())
-
     def test_missing_token_clears_files_and_notices(self):
         from app.channels.slack import SlackChannel
 

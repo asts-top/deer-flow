@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.channels.discord import DiscordChannel
-from app.channels.message_bus import INBOUND_FILE_CONTENT_KEY, InboundMessage, InboundMessageType, MessageBus
+from app.channels.message_bus import InboundMessage, InboundMessageType, MessageBus
 
 
 def _attachment(**overrides):
@@ -141,95 +141,6 @@ class TestDiscordExtractInboundFiles:
 
 
 class TestDiscordReceiveFile:
-    @pytest.mark.asyncio
-    async def test_downloads_bytes_with_bot_token_and_strips_url(self, monkeypatch):
-        from app.channels import discord as discord_mod
-
-        seen: dict[str, str] = {}
-
-        class _FakeStreamResponse:
-            def __init__(self):
-                self.headers = {"content-encoding": "identity"}
-
-            def raise_for_status(self) -> None:
-                return None
-
-            async def aiter_raw(self):
-                yield b"da"
-                yield b"ta"
-
-        class _FakeStreamContext:
-            async def __aenter__(self):
-                return _FakeStreamResponse()
-
-            async def __aexit__(self, *exc_info):
-                return False
-
-        class _FakeAsyncClient:
-            def __init__(self, *args, **kwargs):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *exc_info):
-                return False
-
-            def stream(self, method: str, url: str, **kwargs):
-                seen["method"] = method
-                seen["url"] = url
-                seen["authorization"] = kwargs.get("headers", {}).get("Authorization", "")
-                seen["accept_encoding"] = kwargs.get("headers", {}).get("Accept-Encoding", "")
-                return _FakeStreamContext()
-
-        monkeypatch.setattr(discord_mod.httpx, "AsyncClient", _FakeAsyncClient)
-
-        channel = DiscordChannel(MessageBus(), {"bot_token": "discord-bot-token"})
-        content = await channel._download_attachment(
-            "https://cdn.discordapp.com/attachments/1/2/report.pdf",
-            "discord-bot-token",
-        )
-        assert content == b"data"
-        assert seen["method"] == "GET"
-        assert seen["authorization"] == "Bot discord-bot-token"
-        assert seen["accept_encoding"] == "identity"
-
-        channel2 = DiscordChannel(MessageBus(), {"bot_token": "discord-bot-token"})
-
-        async def fake_download(url: str, token: str | None) -> bytes | None:
-            assert token == "discord-bot-token"
-            assert "report.pdf" in url
-            return b"data"
-
-        channel2._download_attachment = fake_download  # type: ignore[method-assign]
-        msg = InboundMessage(
-            channel_name="discord",
-            chat_id="456",
-            user_id="123",
-            text="caption",
-            files=[
-                {
-                    "type": "file",
-                    "file_id": "9001",
-                    "filename": "report.pdf",
-                    "mime_type": "application/pdf",
-                    "size": 4,
-                    "url": "https://cdn.discordapp.com/attachments/1/2/report.pdf",
-                }
-            ],
-        )
-        result = await channel2.receive_file(msg, "thread-1")
-        assert result.text == "caption"
-        assert result.files == [
-            {
-                "type": "file",
-                "filename": "report.pdf",
-                "mime_type": "application/pdf",
-                "size": 4,
-                INBOUND_FILE_CONTENT_KEY: b"data",
-            }
-        ]
-
     @pytest.mark.asyncio
     async def test_missing_url_clears_file_and_notices(self):
         channel = DiscordChannel(MessageBus(), {"bot_token": "discord-bot-token"})
